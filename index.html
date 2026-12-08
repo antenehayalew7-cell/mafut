@@ -903,6 +903,10 @@ function saveMeta(){ localStorage.setItem(MK,JSON.stringify(meta)); }
 function saveExp(){ localStorage.setItem(EK,JSON.stringify(expenses)); }
 function saveCredit(){ localStorage.setItem(CK,JSON.stringify(credit)); }
 function saveFreeLog(){ localStorage.setItem(FK,JSON.stringify(freeLog.slice(0,200))); }
+// Escape text before putting it into HTML (names can contain ' " < & etc.)
+function esc(v){ return String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+// A string as a JS argument inside an onclick="..." attribute, e.g. onclick="fn(${jsArg(name)})"
+function jsArg(v){ return esc(JSON.stringify(String(v??''))); }
 function addLog(name,desc){ logs.unshift({name,desc,time:new Date().toLocaleString('en-ZA',{dateStyle:'short',timeStyle:'short'})}); saveLogs(); }
 
 // ── HELPERS ───────────────────────────────────────────────────────────────────
@@ -951,7 +955,7 @@ function renderDash(){
 function renderStock(){
   const q=(document.getElementById('srch')?.value||'').toLowerCase();
   const cats=['All',...new Set(stock.map(i=>cfg(i).label))];
-  document.getElementById('filts').innerHTML=cats.map(c=>`<button class="fbtn${c===filt?' active':''}" onclick="setFilt('${c}')">${c}</button>`).join('');
+  document.getElementById('filts').innerHTML=cats.map(c=>`<button class="fbtn${c===filt?' active':''}" onclick="setFilt(${jsArg(c)})">${esc(c)}</button>`).join('');
   let items=stock;
   if(filt!=='All') items=items.filter(i=>cfg(i).label===filt);
   if(q) items=items.filter(i=>i.name.toLowerCase().includes(q));
@@ -967,7 +971,7 @@ function stockCard(item){
   if(item.type==='spirit'){
     const icon=LVL_ICON[item.openLevel||'none'];
     return `<div class="scard ${sc}">
-      <div class="scard-head"><div><div class="scard-name">${item.name}</div><span class="tag ${c.tag}">${c.label}</span></div>
+      <div class="scard-head"><div><div class="scard-name">${esc(item.name)}</div><span class="tag ${c.tag}">${c.label}</span></div>
         <div style="display:flex;gap:4px;align-items:center;"><button class="scard-del" style="font-size:15px;" onclick="editPrices(${item.id})" title="Edit prices">✏️</button><button class="scard-del" onclick="delItem(${item.id})">×</button></div></div>
       <div class="urow"><span class="ulabel"><strong>Sealed bottles</strong></span>
         <div class="qc"><button class="qb" onclick="adj(${item.id},'bulk',-1)">−</button>
@@ -979,7 +983,7 @@ function stockCard(item){
     </div>`;
   }
   return `<div class="scard ${sc}">
-    <div class="scard-head"><div><div class="scard-name">${item.name}</div><span class="tag ${c.tag}">${c.label}</span></div>
+    <div class="scard-head"><div><div class="scard-name">${esc(item.name)}</div><span class="tag ${c.tag}">${c.label}</span></div>
       <div style="display:flex;gap:4px;align-items:center;"><button class="scard-del" style="font-size:15px;" onclick="editPrices(${item.id})" title="Edit prices">✏️</button><button class="scard-del" onclick="delItem(${item.id})">×</button></div></div>
     <div class="urow"><span class="ulabel"><strong>${bulkLabel(item)}s</strong> <span style="font-size:10px;">(×${packSize(item)})</span></span>
       <div class="qc"><button class="qb" onclick="adj(${item.id},'bulk',-1)">−</button>
@@ -1042,7 +1046,7 @@ function pickerSearch(){
   }
   const all=[...stock].sort((a,b)=>a.name.localeCompare(b.name));
   const f=q?all.filter(i=>i.name.toLowerCase().includes(q)):all;
-  if(f.length){ dd.innerHTML+=`<div class="picker-section-title">${q?`Results for "${q}"`:'🍺 Your Stock A–Z'}</div>`+f.map(pickerOptionHTML).join(''); }
+  if(f.length){ dd.innerHTML+=`<div class="picker-section-title">${q?`Results for "${esc(q)}"`:'🍺 Your Stock A–Z'}</div>`+f.map(pickerOptionHTML).join(''); }
   // Catalog: products you've bought before from Ultra but aren't in stock yet
   const stockNames=new Set(stock.map(s=>s.name.toLowerCase()));
   let cat=CATALOG.filter(c=>!stockNames.has(c.n.toLowerCase()));
@@ -1059,8 +1063,8 @@ function pickerSearch(){
 function catalogOptionHTML(c){
   const tagClass={beer:'t-beer',cans:'t-cans',cider:'t-cider',other:'t-other',spirit:'t-spirit'}[c.t]||'t-other';
   const label={beer:'Beer',cans:'Cans',cider:'Cider',other:'Spirit/Mixer',spirit:'Spirit'}[c.t]||'Other';
-  return `<div class="picker-option" onmousedown="addFromCatalog('${c.n.replace(/'/g,"\\'")}')">
-    <div><div class="po-name">${c.n}</div>
+  return `<div class="picker-option" onmousedown="addFromCatalog(${jsArg(c.n)})">
+    <div><div class="po-name">${esc(c.n)}</div>
       <div class="po-stock" style="color:var(--gold2);">＋ Add · typically buy ${c.typ} ${c.bn.toLowerCase()}${c.typ>1?'s':''} · seen on ${c.freq}/21 orders</div></div>
     <span class="po-tag ${tagClass}">${label}</span></div>`;
 }
@@ -1075,7 +1079,7 @@ function pickerOptionHTML(item){
   const c=cfg(item),t=totalUnits(item),sc=status(item);
   const dot=sc==='low'?'🔴':sc==='warn'?'🟡':'🟢';
   return `<div class="picker-option" onmousedown="selectBuyItem(${item.id})">
-    <div><div class="po-name">${item.name}</div><div class="po-stock">${dot} ${t} ${c.unit} in stock</div></div>
+    <div><div class="po-name">${esc(item.name)}</div><div class="po-stock">${dot} ${t} ${c.unit} in stock</div></div>
     <span class="po-tag ${c.tag}">${c.label}</span></div>`;
 }
 function selectBuyItem(id){
@@ -1084,7 +1088,7 @@ function selectBuyItem(id){
   document.getElementById('picker-search').value=item.name;
   document.getElementById('picker-dropdown').classList.remove('open');
   const disp=document.getElementById('selected-item-display'); disp.style.display='block';
-  disp.innerHTML=`<div class="selected-item-card"><div><div class="si-name">${item.name}</div>
+  disp.innerHTML=`<div class="selected-item-card"><div><div class="si-name">${esc(item.name)}</div>
     <div class="si-info"><span class="tag ${c.tag}" style="margin:0;">${c.label}</span> &nbsp; ${totalUnits(item)} ${c.unit} in stock</div></div>
     <button class="si-clear" onclick="clearBuySelection()">✕</button></div>`;
   const bulkSec=document.getElementById('buy-bulk-section'), spiritSec=document.getElementById('buy-spirit-section');
@@ -1108,7 +1112,7 @@ function updateBuyPreview(){
   const c=cfg(item);
   if(item.type==='spirit'){
     const qty=parseInt(document.getElementById('buy-spirit-qty').value)||0;
-    document.getElementById('buy-spirit-preview').innerHTML=qty?`Adding <strong>${qty} bottle${qty>1?'s':''}</strong> of ${item.name}`:'Enter bottles bought';
+    document.getElementById('buy-spirit-preview').innerHTML=qty?`Adding <strong>${qty} bottle${qty>1?'s':''}</strong> of ${esc(item.name)}`:'Enter bottles bought';
   } else {
     const bulk=parseInt(document.getElementById('buy-bulk').value)||0, loose=parseInt(document.getElementById('buy-loose').value)||0;
     const total=bulk*packSize(item)+loose;
@@ -1147,7 +1151,7 @@ function populateCatalogDatalist(){
   const dl=document.getElementById('catalog-names'); if(!dl) return;
   const stockNames=new Set(stock.map(s=>s.name.toLowerCase()));
   const avail=CATALOG.filter(c=>!stockNames.has(c.n.toLowerCase()));
-  dl.innerHTML=avail.map(c=>`<option value="${c.n}">${c.bn} ×${c.pk} · R${(c.cost/c.pk).toFixed(2)}/unit</option>`).join('');
+  dl.innerHTML=avail.map(c=>`<option value="${esc(c.n)}">${c.bn} ×${c.pk} · R${(c.cost/c.pk).toFixed(2)}/unit</option>`).join('');
 }
 function catalogAutofill(){
   const name=document.getElementById('a-name').value.trim();
@@ -1197,7 +1201,7 @@ function addProduct(){
 // ── COUNT ─────────────────────────────────────────────────────────────────────
 function renderCount(){
   const cats=['All',...new Set(stock.map(i=>cfg(i).label))];
-  document.getElementById('c-filts').innerHTML=cats.map(c=>`<button class="fbtn${c===cfilt?' active':''}" onclick="setCFilt('${c}')">${c}</button>`).join('');
+  document.getElementById('c-filts').innerHTML=cats.map(c=>`<button class="fbtn${c===cfilt?' active':''}" onclick="setCFilt(${jsArg(c)})">${esc(c)}</button>`).join('');
   let items=stock;
   if(cfilt!=='All') items=items.filter(i=>cfg(i).label===cfilt);
   document.getElementById('count-list').innerHTML=items.map(item=>{
@@ -1208,7 +1212,7 @@ function renderCount(){
       const v=cnt!==null?cnt-sysBulk:null;
       const vc=v===null?'vn':v<0?'vr':v>0?'vy':'vg';
       const vt=v===null?'not counted':v===0?'✓ matches':v>0?`+${v} extra`:`${v} missing`;
-      return `<div class="ccard"><div class="ccard-head"><div class="ccard-name">${item.name}</div><span class="tag ${c.tag}">${c.label}</span></div>
+      return `<div class="ccard"><div class="ccard-head"><div class="ccard-name">${esc(item.name)}</div><span class="tag ${c.tag}">${c.label}</span></div>
         <div class="sys-line">System has: <span>${sysBulk} sealed</span> + open (${LVL_ICON[item.openLevel||'none']})</div>
         <div class="count-fields"><div class="count-field-row"><label>Sealed bottles counted:</label>
           <input class="cfield${inp.bulk!==''?' changed':''}" type="number" min="0" placeholder="0" value="${inp.bulk}" oninput="setCountVal(${item.id},'bulk',this.value)"/></div></div>
@@ -1218,7 +1222,7 @@ function renderCount(){
     const has=cb!==null||cl!==null, ct=(cb||0)*packSize(item)+(cl||0), v=has?ct-sysTotal:null;
     const vc=v===null?'vn':v<0?'vr':v>0?'vy':'vg';
     const vt=v===null?'not counted':v===0?'✓ matches':v>0?`+${v} extra`:`${v} missing`;
-    return `<div class="ccard"><div class="ccard-head"><div class="ccard-name">${item.name}</div><span class="tag ${c.tag}">${c.label}</span></div>
+    return `<div class="ccard"><div class="ccard-head"><div class="ccard-name">${esc(item.name)}</div><span class="tag ${c.tag}">${c.label}</span></div>
       <div class="sys-line">System: <span>${sysBulk} ${bulkLabel(item).toLowerCase()}s + ${sysLoose} loose</span> = <span>${sysTotal} ${c.unit}</span></div>
       <div class="count-fields">
         <div class="count-field-row"><label>Full ${bulkLabel(item).toLowerCase()}s left:</label>
@@ -1264,9 +1268,9 @@ function renderCountHist(){
   if(!history.length){ el.innerHTML='<div class="empty"><div class="ico">📋</div>No counts yet</div>'; return; }
   el.innerHTML=history.map(h=>{
     const sh=h.items.filter(i=>i.variance<0);
-    return `<div class="hcard"><div class="hcard-top"><div class="hdate">${h.time}</div>
+    return `<div class="hcard"><div class="hcard-top"><div class="hdate">${esc(h.time)}</div>
       <span class="hbadge ${sh.length?'hb-warn':'hb-ok'}">${sh.length?sh.length+' short':'All OK'}</span></div>
-      ${h.items.map(i=>`<div class="hrow"><span>${i.name}${i.detail?' ('+i.detail+')':''}</span>
+      ${h.items.map(i=>`<div class="hrow"><span>${esc(i.name)}${i.detail?' ('+esc(i.detail)+')':''}</span>
         <span style="font-weight:700;color:${i.variance<0?'var(--red)':i.variance>0?'var(--yellow)':'var(--green)'}">${i.variance===0?'✓':i.variance>0?'+'+i.variance:i.variance} ${i.unit}</span></div>`).join('')}</div>`;
   }).join('');
 }
@@ -1282,7 +1286,7 @@ function removeUnits(item, n){
 }
 function freeProductOptions(){
   return [...stock].sort((a,b)=>a.name.localeCompare(b.name))
-    .map(i=>`<option value="${i.id}">${i.name} (${totalUnits(i)} left)</option>`).join('');
+    .map(i=>`<option value="${i.id}">${esc(i.name)} (${totalUnits(i)} left)</option>`).join('');
 }
 function totalFreeThisWeek(){ return stock.reduce((s,i)=>s+compsThisWeek(i),0); }
 
@@ -1302,8 +1306,8 @@ function renderFree(){
   const wk=freeLog.filter(f=>new Date(f.ts)>=new Date(meta.weekStart));
   const reasonIcon={girls:'💃',dj:'🎧',staff:'👷',other:'📌'};
   document.getElementById('free-list').innerHTML=wk.length?wk.map(f=>`
-    <div class="litem"><div><div class="lname">${reasonIcon[f.reason]||'📌'} ${f.qty} × ${f.name}</div>
-      <div class="ltime">${f.time} · ${f.reason}</div></div>
+    <div class="litem"><div><div class="lname">${reasonIcon[f.reason]||'📌'} ${f.qty} × ${esc(f.name)}</div>
+      <div class="ltime">${esc(f.time)} · ${esc(f.reason)}</div></div>
       <div class="ldesc" style="color:var(--purple)">−${R(f.cost)}</div></div>`).join('')
     :'<div class="empty"><div class="ico">🍸</div>No free drinks yet this week</div>';
 }
@@ -1416,30 +1420,30 @@ function renderCredit(){
   document.getElementById('credit-sub').textContent=`${owing.length} ${owing.length===1?'person owes':'people owe'} you`;
   document.getElementById('credit-owing').innerHTML=owing.length?owing.map(custCard).join(''):'<div class="empty">All clear</div>';
   document.getElementById('credit-paid').innerHTML=settled.length?settled.slice(0,20).map(c=>`
-    <div class="litem"><div><div class="lname" style="color:var(--text)">${c.name}</div>
+    <div class="litem"><div><div class="lname" style="color:var(--text)">${esc(c.name)}</div>
       <div class="ltime">paid R${c.paid.toFixed(2)} of R${c.given.toFixed(2)}</div></div>
       <div style="display:flex;align-items:center;gap:8px;">
         <span class="ldesc" style="color:var(--green)">Settled ✓</span>
-        <button class="scard-del" onclick="delCustomer('${custKey(c.name)}')">×</button></div></div>`).join('')
+        <button class="scard-del" onclick="delCustomer(${jsArg(custKey(c.name))})">×</button></div></div>`).join('')
     :'<div class="empty"><div class="ico">📒</div>No settled customers yet</div>';
 }
 function custCard(c){
   const txns=c.txns.slice().sort((a,b)=>(b.id||0)-(a.id||0)).slice(0,3);
-  const lines=txns.map(t=>`<div style="font-size:11px;color:var(--dim);margin-top:3px;">${t.type==='payment'?'💵 paid':'📒 took'} R${(t.amount||0).toFixed(2)} · ${t.note||'—'} · ${t.date}</div>`).join('');
-  const k=custKey(c.name);
+  const lines=txns.map(t=>`<div style="font-size:11px;color:var(--dim);margin-top:3px;">${t.type==='payment'?'💵 paid':'📒 took'} R${(t.amount||0).toFixed(2)} · ${esc(t.note||'—')} · ${esc(t.date)}</div>`).join('');
+  const k=jsArg(custKey(c.name));
   return `<div class="reorder-card" style="border-left-color:var(--gold);display:block;">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
       <div style="flex:1;min-width:0;">
-        <div class="ro-name">${c.name}</div>
-        <div class="ro-sub">${c.phone?'📱 '+c.phone:'no phone'} · gave R${c.given.toFixed(2)} · paid R${c.paid.toFixed(2)}</div>
+        <div class="ro-name">${esc(c.name)}</div>
+        <div class="ro-sub">${c.phone?'📱 '+esc(c.phone):'no phone'} · gave R${c.given.toFixed(2)} · paid R${c.paid.toFixed(2)}</div>
         ${lines}
       </div>
       <div style="text-align:right;flex-shrink:0;"><span style="font-size:17px;font-weight:800;color:var(--gold);">R${c.balance.toFixed(2)}</span></div>
     </div>
     <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;">
-      <button class="btns" style="flex:1;min-width:90px;padding:8px;margin:0;font-size:11px;" onclick="recordPayment('${k}')">💵 Payment</button>
-      <button class="btns" style="flex:1;min-width:90px;padding:8px;margin:0;font-size:11px;border-color:var(--green);color:var(--green);" onclick="remindCustomer('${k}')">📱 WhatsApp</button>
-      <button class="btns" style="flex:1;min-width:90px;padding:8px;margin:0;font-size:11px;" onclick="addMoreCredit('${k}')">+ Credit</button>
+      <button class="btns" style="flex:1;min-width:90px;padding:8px;margin:0;font-size:11px;" onclick="recordPayment(${k})">💵 Payment</button>
+      <button class="btns" style="flex:1;min-width:90px;padding:8px;margin:0;font-size:11px;border-color:var(--green);color:var(--green);" onclick="remindCustomer(${k})">📱 WhatsApp</button>
+      <button class="btns" style="flex:1;min-width:90px;padding:8px;margin:0;font-size:11px;" onclick="addMoreCredit(${k})">+ Credit</button>
     </div></div>`;
 }
 function findCustByKey(k){ return customerSummary().find(c=>custKey(c.name)===k); }
@@ -1449,7 +1453,7 @@ function suggestCustomer(){
   const match=customerSummary().filter(c=>c.name.toLowerCase().includes(q));
   if(!match.length){ el.style.display='none'; return; }
   el.style.display='block';
-  el.innerHTML=match.slice(0,3).map(c=>`<span style="cursor:pointer;text-decoration:underline;margin-right:10px;" onclick="useCust('${c.name.replace(/'/g,"\\'")}','${c.phone}')">${c.name}${c.balance>0?` (owes R${c.balance.toFixed(2)})`:''}</span>`).join('');
+  el.innerHTML=match.slice(0,3).map(c=>`<span style="cursor:pointer;text-decoration:underline;margin-right:10px;" onclick="useCust(${jsArg(c.name)},${jsArg(c.phone||'')})">${esc(c.name)}${c.balance>0?` (owes R${c.balance.toFixed(2)})`:''}</span>`).join('');
 }
 function useCust(name,phone){ document.getElementById('cr-name').value=name; document.getElementById('cr-phone').value=phone||''; document.getElementById('cr-suggest').style.display='none'; document.getElementById('cr-amount').focus(); }
 function todayStr(){ return new Date().toLocaleDateString('en-ZA',{day:'numeric',month:'short'}); }
@@ -1516,7 +1520,7 @@ function renderExpenses(){
   const card=e=>{
     const c=EXP_CAT[e.cat]||EXP_CAT.other;
     return `<div class="reorder-card" style="border-left-color:var(--gold2);">
-      <div><div class="ro-name">${c.i} ${e.name}</div><div class="ro-sub">${c.l}</div></div>
+      <div><div class="ro-name">${c.i} ${esc(e.name)}</div><div class="ro-sub">${c.l}</div></div>
       <div style="display:flex;align-items:center;gap:10px;">
         <input type="number" value="${e.amount||''}" placeholder="0" step="0.01"
           style="width:90px;text-align:right;font-size:15px;font-weight:700;padding:7px 8px;"
@@ -1593,7 +1597,7 @@ function renderReport(){
     const par=Math.max(item.min, sold*2);
     const need=Math.max(0, par-totalUnits(item));
     const needBulk=Math.ceil(need/packSize(item));
-    return `<div class="reorder-card"><div><div class="ro-name">${item.name}</div>
+    return `<div class="reorder-card"><div><div class="ro-name">${esc(item.name)}</div>
       <div class="ro-sub">${totalUnits(item)} left · sold ${sold} this week</div></div>
       <div class="ro-qty">buy ~${needBulk} ${bulkLabel(item).toLowerCase()}${needBulk!==1?'s':''}<br><span style="color:var(--dim);font-weight:400;">(${need} ${c.unit})</span></div></div>`;
   }).join(''):'<div class="empty"><div class="ico">✅</div>Nothing needs refilling</div>';
@@ -1602,7 +1606,7 @@ function renderReport(){
   const sellable=stock.filter(i=>soldThisWeek(i)>0).sort((a,b)=>profitThisWeek(b)-profitThisWeek(a));
   document.getElementById('rep-breakdown').innerHTML=sellable.length?sellable.map(item=>{
     const c=cfg(item), sold=soldThisWeek(item);
-    return `<div class="rcard"><div class="rcard-head"><div class="rcard-name">${item.name}</div><span class="tag ${c.tag}">${c.label}</span></div>
+    return `<div class="rcard"><div class="rcard-head"><div class="rcard-name">${esc(item.name)}</div><span class="tag ${c.tag}">${c.label}</span></div>
       <div class="rline"><span class="rk">Opening + bought</span><span class="rv">${(item.weekOpen||0)+(item.weekBought||0)} ${c.unit}</span></div>
       <div class="rline"><span class="rk">Left now</span><span class="rv">${totalUnits(item)} ${c.unit}</span></div>
       <div class="rline"><span class="rk">Sold</span><span class="rv">${sold} ${c.unit}</span></div>
@@ -1613,7 +1617,7 @@ function renderReport(){
 
   // Past weeks
   document.getElementById('rep-weeks').innerHTML=weeks.length?weeks.map(w=>`
-    <div class="hcard"><div class="hcard-top"><div class="hdate">${w.label}</div>
+    <div class="hcard"><div class="hcard-top"><div class="hdate">${esc(w.label)}</div>
       <span class="hbadge hb-ok">${R(w.profit)} profit</span></div>
       <div class="hrow"><span class="rk">Sales</span><span class="rv">${R(w.revenue)}</span></div>
       <div class="hrow"><span class="rk">Units sold</span><span class="rv">${w.unitsSold}</span></div></div>`).join(''):'<div class="empty"><div class="ico">📅</div>No past weeks yet</div>';
@@ -1647,7 +1651,7 @@ function renderUltra(){
   document.getElementById('u-filts').innerHTML=types.map(t=>`<button class="fbtn${t===ufilt?' active':''}" onclick="setUFilt('${t}')">${t==='All'?'All':tl[t]}</button>`).join('');
   let items=ULTRA; if(ufilt!=='All') items=items.filter(i=>i.t===ufilt);
   document.getElementById('u-list').innerHTML=items.map(u=>`<div class="ucard">
-    <div style="display:flex;align-items:center;gap:8px;"><div class="uname">${u.n}</div>
+    <div style="display:flex;align-items:center;gap:8px;"><div class="uname">${esc(u.n)}</div>
       <span class="tag ${CFG[u.t]?.tag||'t-other'}" style="font-size:9px;">${CFG[u.t]?.label||u.t}</span></div>
     <div class="upack">${u.p}</div>
     <div class="ubot"><div class="uprice">${u.r}</div><span class="ubadge ${u.a?'y':'n'}">${u.a?'✓ Available':'✗ Out'}</span></div></div>`).join('');
@@ -1658,8 +1662,8 @@ function setUFilt(t){ ufilt=t; renderUltra(); }
 function renderLog(){
   const el=document.getElementById('log-list'); if(!el) return; // the page has no activity-log screen
   if(!logs.length){ el.innerHTML='<div class="empty"><div class="ico">📋</div>No activity yet</div>'; return; }
-  el.innerHTML=logs.map(l=>`<div class="litem"><div><div class="lname">${l.name}</div><div class="ltime">${l.time}</div></div>
-    <div class="ldesc" style="color:${l.desc.includes('missing')||l.desc.includes('-')&&!l.desc.includes('profit')?'var(--red)':'var(--green)'}">${l.desc}</div></div>`).join('');
+  el.innerHTML=logs.map(l=>`<div class="litem"><div><div class="lname">${esc(l.name)}</div><div class="ltime">${esc(l.time)}</div></div>
+    <div class="ldesc" style="color:${l.desc.includes('missing')||l.desc.includes('-')&&!l.desc.includes('profit')?'var(--red)':'var(--green)'}">${esc(l.desc)}</div></div>`).join('');
 }
 
 // ── ANALYTICS ────────────────────────────────────────────────────────────────
@@ -1686,7 +1690,7 @@ function renderAnalytics(){
   const maxProfit=Math.max(...top5.map(p=>p.profit),1);
   document.getElementById('ana-top-products').innerHTML=top5.map(p=>{
     const pct=(p.profit/maxProfit)*100;
-    return `<div class="profit-bar"><div class="profit-name">${p.name}</div><div class="profit-meter"><div class="profit-fill" style="width:${pct}%">${pct>10?'R'+(p.profit/1000).toFixed(1)+'k':''}</div></div><div class="profit-value">${R(p.profit)}</div></div>`;
+    return `<div class="profit-bar"><div class="profit-name">${esc(p.name)}</div><div class="profit-meter"><div class="profit-fill" style="width:${pct}%">${pct>10?'R'+(p.profit/1000).toFixed(1)+'k':''}</div></div><div class="profit-value">${R(p.profit)}</div></div>`;
   }).join('');
 
   // Charts (if Chart.js loaded)
