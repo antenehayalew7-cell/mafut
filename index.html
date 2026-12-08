@@ -1017,6 +1017,7 @@ function cycleLevel(id){
 function startFresh(){
   if(!confirm('Clear all demo beers and start fresh?\n\nThis wipes products, counts, logs, free-drink records, credit book and past weeks. Your expense list stays. This cannot be undone.')) return;
   if(!confirm('Are you sure? Everything except expenses will be erased.')) return;
+  replaceAllInCloud();
   stock=[]; logs=[]; history=[]; weeks=[]; credit=[]; freeLog=[]; recentIds=[];
   meta={weekStart:new Date().toISOString(),compLimit:0};
   save(); saveLogs(); saveHist(); saveWeeks(); saveCredit(); saveFreeLog();
@@ -1727,6 +1728,7 @@ function tab(id){
 function allData(){ return {stock,credit,expenses,history,weeks,meta,freelog:freeLog}; }
 function dataSummary(d){ return `${(d.stock||[]).length} products · ${(d.credit||[]).length} credit records · ${(d.weeks||[]).length} closed weeks`; }
 function applyBackup(b){
+  replaceAllInCloud();
   stock=b.stock||[]; credit=b.credit||[]; expenses=b.expenses||[]; history=b.history||[]; weeks=b.weeks||[];
   meta=b.meta||{weekStart:new Date().toISOString(),compLimit:0}; freeLog=b.freelog||[];
   save(); saveCredit(); saveExp(); saveHist(); saveWeeks(); saveMeta(); saveFreeLog(); populateCatalogDatalist();
@@ -1891,22 +1893,151 @@ async function signupSupabase(){
   }catch(e){alert('Error: '+e.message);}
 }
 
+// ── Safe sync between devices ──
+// Every cloud save says which cloud copy it builds on (meta.syncRev). If another device saved in between,
+// the save is refused; this device then downloads that copy, merges it with its own changes and tries again.
+// The merge compares both sides with "base" = the cloud copy this device last saw:
+//  · products, credit and expenses are matched by id; a field changed on one side only takes that change;
+//    stock counts changed on both sides add up (both phones sold drinks); otherwise this device's edit wins
+//  · a record deleted on one side stays deleted unless the other side edited it
+//  · activity log, free drinks, counts and closed weeks only grow, so new entries from both sides are kept
+// The activity log travels inside meta (meta.activityLog), so the cloud table needs no new column.
+const BASEK='mafut5_base';
+const DELTA_FIELDS=new Set(['bulk','loose','weekBought','weekComps']);
+function same(a,b){ return JSON.stringify(a)===JSON.stringify(b); }
+function syncData(){ return {...allData(),logs}; }
+function cloudRev(row){ return row?.meta?.syncRev||0; }
+function cloudToData(row){
+  const m={...(row.meta||{})}; const lg=m.activityLog; delete m.activityLog; delete m.syncRev;
+  return {stock:row.stock,credit:row.credit,expenses:row.expenses,history:row.history,weeks:row.weeks,meta:m,freelog:row.freelog,logs:lg};
+}
+function getBase(){ try{ return JSON.parse(localStorage.getItem(BASEK)||'null'); }catch(e){ return null; } }
+function setBase(d){ try{ localStorage.setItem(BASEK,JSON.stringify(d)); }catch(e){ console.log('Base not kept:',e); } }
+
+function mergeObj(b,l,c){
+  b=b||{}; const out={};
+  for(const k of new Set([...Object.keys(l),...Object.keys(c)])){
+    const lv=l[k], cv=c[k], bv=b[k];
+    if(!(k in c)) out[k]=lv;
+    else if(!(k in l)){ if(!(k in b)) out[k]=cv; }
+    else if(same(lv,bv)) out[k]=cv;
+    else if(same(cv,bv)) out[k]=lv;
+    else if(DELTA_FIELDS.has(k)&&typeof lv==='number'&&typeof cv==='number'&&typeof bv==='number') out[k]=cv+(lv-bv);
+    else out[k]=lv;
+  }
+  return out;
+}
+function mergeById(b,l,c,newFirst){
+  if(!Array.isArray(c)) return l; if(!Array.isArray(l)) return c;
+  const B=new Map((b||[]).map(x=>[x.id,x])), C=new Map(c.map(x=>[x.id,x]));
+  const out=[], extra=[];
+  for(const cx of c){
+    const id=cx.id, bx=B.get(id), lx=l.find(x=>x.id===id);
+    if(lx){
+      if(bx) out.push(mergeObj(bx,lx,cx));
+      else if(same(lx,cx)) out.push(lx);
+      else { out.push(cx); extra.push({...lx,id:null}); } // both added a different record with the same id: keep both
+    } else if(!bx||!same(cx,bx)) out.push(cx);            // deleted here: keep only if edited elsewhere
+  }
+  for(const lx of l){
+    if(C.has(lx.id)) continue;
+    const bx=B.get(lx.id);
+    if(!bx||!same(lx,bx)) extra.push(lx);                 // deleted elsewhere: keep only if edited here
+  }
+  let next=Math.max(0,...[...out,...extra].map(x=>typeof x.id==='number'?x.id:0))+1;
+  extra.forEach(x=>{ if(x.id===null) x.id=next++; });
+  return newFirst?[...extra,...out]:[...out,...extra];
+}
+function mergeList(b,l,c,max){
+  if(!Array.isArray(c)) return l; if(!Array.isArray(l)) return c;
+  const counts=new Map(); const add=a=>a.forEach(x=>{ const s=JSON.stringify(x); counts.set(s,(counts.get(s)||0)+1); });
+  add(b||[]); add(c);
+  const fresh=[];
+  for(let i=l.length-1;i>=0;i--){ const s=JSON.stringify(l[i]), n=counts.get(s)||0; if(n>0) counts.set(s,n-1); else fresh.unshift(l[i]); }
+  return [...fresh,...c].slice(0,max);
+}
+function mergeData(b,l,c){
+  b=b||{};
+  return {
+    stock:mergeById(b.stock,l.stock,c.stock,false),
+    credit:mergeById(b.credit,l.credit,c.credit,true),
+    expenses:mergeById(b.expenses,l.expenses,c.expenses,false),
+    history:mergeList(b.history,l.history,c.history,30),
+    weeks:mergeList(b.weeks,l.weeks,c.weeks,52),
+    freelog:mergeList(b.freelog,l.freelog,c.freelog,200),
+    logs:mergeList(b.logs,l.logs,c.logs,200),
+    meta:c.meta?mergeObj(b.meta,l.meta||{},c.meta):l.meta,
+  };
+}
+function applyData(d){
+  stock=d.stock||stock; credit=d.credit||credit; expenses=d.expenses||expenses; history=d.history||history;
+  weeks=d.weeks||weeks; meta=d.meta||meta; freeLog=d.freelog||freeLog; logs=d.logs||logs;
+  delete meta.syncRev; delete meta.activityLog;
+  origSave(); origSaveCredit(); origSaveExp(); origSaveHist(); origSaveWeeks(); origSaveMeta(); origSaveFreeLog(); origSaveLogs();
+}
+// Bring a newer cloud copy into this device, merged with anything this device hasn't sent yet
+function takeCloud(row){
+  const rev=cloudRev(row), cloud=cloudToData(row);
+  if(rev&&rev===syncState.rev){ if(!getBase()) setBase(cloud); return false; }
+  if(syncState.dirty) applyData(mergeData(getBase(),syncData(),cloud)); // our changes still need sending: dirty stays on
+  else applyData(cloud);
+  setBase(cloud); syncState.rev=rev; saveSyncState();
+  return true;
+}
+async function fetchCloud(){
+  const{data,error}=await supabaseClient.from('mafut_data').select('*').eq('user_id',currentUser.id).maybeSingle();
+  if(error) throw error; return data;
+}
+function refreshView(){
+  renderDash(); populateCatalogDatalist();
+  const v=document.querySelector('.view.active'); const id=v&&v.id.replace(/^v-/,'');
+  if(id&&id!=='dash') tab(id);
+}
+
 async function saveToSupabase(){
   if(!currentUser||!supabaseClient||!cloudReady) return; // not before the cloud copy has been checked
   if(isSyncing){ syncAgain=true; return; } // one upload at a time; the newest data goes up right after
   isSyncing=true; syncAgain=false;
-  const rev=Date.now();
   syncStatus('☁ Saving…');
   try{
-    const payload={user_id:currentUser.id,...allData(),meta:{...meta,syncRev:rev},updated_at:new Date(rev)};
-    const{error}=await supabaseClient.from('mafut_data').upsert([payload],{onConflict:'user_id'});
-    if(error) throw error;
-    syncState.rev=rev; if(!syncAgain) syncState.dirty=false; saveSyncState();
-    syncStatus('☁ Saved '+nowStr(),'var(--green)');
+    for(let tries=0;;tries++){
+      const rev=Date.now(), data=syncData();
+      const row={stock:data.stock,credit:data.credit,expenses:data.expenses,history:data.history,weeks:data.weeks,freelog:data.freelog,
+        meta:{...data.meta,syncRev:rev,activityLog:data.logs},updated_at:new Date(rev).toISOString()};
+      const table=supabaseClient.from('mafut_data');
+      let res;
+      if(syncState.force) res=await table.upsert([{user_id:currentUser.id,...row}],{onConflict:'user_id'}).select('user_id');
+      else if(syncState.rev) res=await table.update(row).eq('user_id',currentUser.id).eq('meta->>syncRev',String(syncState.rev)).select('user_id');
+      else res=await table.insert([{user_id:currentUser.id,...row}]).select('user_id');
+      const clash=res.error?.code==='23505'; // another device created the cloud copy first
+      if(res.error&&!clash) throw res.error;
+      if(!clash&&res.data?.length){
+        setBase(data); syncState.rev=rev; delete syncState.force; if(!syncAgain) syncState.dirty=false; saveSyncState();
+        syncStatus('☁ Saved '+nowStr(),'var(--green)');
+        break;
+      }
+      // Another device saved since we last looked: merge its copy in, then try again
+      if(tries>=3) throw new Error('cloud copy keeps changing');
+      const latest=await fetchCloud();
+      if(latest){ takeCloud(latest); refreshView(); } else syncState.rev=0;
+    }
   }catch(e){ console.log('Sync error:',e.message||e); syncStatus('⚠ Not saved to cloud','var(--red)'); }
   isSyncing=false;
   if(syncAgain) saveToSupabase();
 }
+
+// Look for changes from other devices (when the app comes back on screen, and every 30 s while open)
+async function pullFromSupabase(){
+  if(!currentUser||!supabaseClient||!cloudReady||isSyncing||syncTimer||document.hidden) return;
+  const a=document.activeElement; if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return; // don't redraw under someone typing
+  try{
+    const row=await fetchCloud();
+    if(!row||isSyncing||syncTimer||cloudRev(row)===syncState.rev) return;
+    takeCloud(row); refreshView();
+    if(syncState.dirty) saveToSupabase(); else syncStatus('☁ Updated '+nowStr(),'var(--green)');
+  }catch(e){ console.log('Pull error:',e.message||e); }
+}
+setInterval(pullFromSupabase,30000);
 
 // Has this device been used, beyond the starting stock list it comes with?
 function hasLocalWork(){ return logs.length>0||credit.length>0||weeks.length>0||history.length>0||freeLog.length>0||stock.some(s=>s.sell>0)||expenses.some(e=>e.amount>0); }
@@ -1918,29 +2049,33 @@ async function loadFromSupabase(){
   if(!currentUser||!supabaseClient) return;
   syncStatus('☁ Connecting…');
   try{
-    const{data,error}=await supabaseClient.from('mafut_data').select('*').eq('user_id',currentUser.id).maybeSingle();
-    if(error) throw error;
-    // Does this device have changes the cloud doesn't? (A device that never synced counts if it has been used.)
-    let upload=syncState.rev?!!syncState.dirty:hasLocalWork();
-    const rev=data?.meta?.syncRev||0;
-    if(!data) upload=upload||hasLocalWork();
-    else if(rev!==syncState.rev && (!upload||confirm(conflictText(data)))){
-      // Saved from another device since this one last synced: use it, keeping this phone's own changes aside
-      if(upload) localStorage.setItem(BK,JSON.stringify({time:Date.now(),data:allData()}));
-      stock=data.stock||stock; credit=data.credit||credit; expenses=data.expenses||expenses; history=data.history||history;
-      weeks=data.weeks||weeks; meta=data.meta||meta; freeLog=data.freelog||freeLog;
-      origSave(); origSaveCredit(); origSaveExp(); origSaveHist(); origSaveWeeks(); origSaveMeta(); origSaveFreeLog();
-      syncState={rev,dirty:false}; saveSyncState(); upload=false;
+    const row=await fetchCloud();
+    // A device that has never synced has no base to merge against: if it was used, ask which copy to keep
+    const firstTime=!syncState.rev&&!getBase();
+    if(syncState.force) syncState.dirty=true;              // everything was replaced on purpose while offline
+    else if(!row){ if(hasLocalWork()) syncState.dirty=true; }
+    else if(firstTime&&hasLocalWork()&&cloudRev(row)!==syncState.rev){
+      if(confirm(conflictText(row))){
+        localStorage.setItem(BK,JSON.stringify({time:Date.now(),data:allData()}));
+        syncState.dirty=false; takeCloud(row);
+      } else { syncState.rev=cloudRev(row); syncState.force=true; syncState.dirty=true; }
     }
+    else takeCloud(row);
+    saveSyncState();
     cloudReady=true;
-    if(upload) await saveToSupabase(); else syncStatus('☁ Up to date','var(--green)');
+    if(syncState.dirty) await saveToSupabase(); else syncStatus('☁ Up to date','var(--green)');
   }catch(e){ console.log('Load error:',e.message||e); syncStatus('⚠ Offline','var(--yellow)'); }
   renderDash();populateCatalogDatalist();
 }
 
 // Override save functions to sync: mark this device as changed, then upload (saves made together go up as one)
 function dataChanged(){ syncState.dirty=true; saveSyncState(); clearTimeout(syncTimer); syncTimer=setTimeout(()=>{ syncTimer=null; saveToSupabase(); },300); }
-document.addEventListener('visibilitychange',()=>{ if(document.hidden&&syncTimer){ clearTimeout(syncTimer); syncTimer=null; saveToSupabase(); } });
+// Replacing everything on purpose (fresh start, restore, import): the next save overwrites the cloud instead of merging
+function replaceAllInCloud(){ syncState.force=true; saveSyncState(); }
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&syncTimer){ clearTimeout(syncTimer); syncTimer=null; saveToSupabase(); }
+  else if(!document.hidden) pullFromSupabase();
+});
 const origSave=save;save=()=>{origSave();dataChanged();};
 const origSaveCredit=saveCredit;saveCredit=()=>{origSaveCredit();dataChanged();};
 const origSaveExp=saveExp;saveExp=()=>{origSaveExp();dataChanged();};
@@ -1948,6 +2083,7 @@ const origSaveHist=saveHist;saveHist=()=>{origSaveHist();dataChanged();};
 const origSaveWeeks=saveWeeks;saveWeeks=()=>{origSaveWeeks();dataChanged();};
 const origSaveMeta=saveMeta;saveMeta=()=>{origSaveMeta();dataChanged();};
 const origSaveFreeLog=saveFreeLog;saveFreeLog=()=>{origSaveFreeLog();dataChanged();};
+const origSaveLogs=saveLogs;saveLogs=()=>{origSaveLogs();dataChanged();};
 
 // Load Supabase and initialize auth
 const sbScript=document.createElement('script');
