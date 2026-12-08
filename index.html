@@ -153,6 +153,19 @@
     .vr{background:rgba(231,76,60,.15);color:var(--red);}
     .vn{background:rgba(127,140,141,.1);color:var(--dim);}
     .count-actions{display:flex;gap:10px;margin-top:16px;}
+
+    /* SELL PRICES */
+    .prow{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--border);border-radius:var(--r);padding:10px 12px;margin-bottom:7px;}
+    .prow.unset{border-left:3px solid var(--yellow);}
+    .prow.changed{border-color:var(--gold2);}
+    .prow-info{flex:1;min-width:0;}
+    .prow-name{font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+    .prow-meta{font-size:11px;color:var(--dim);margin-top:2px;}
+    .prow-meta .up{color:var(--green);font-weight:600;}
+    .prow-meta .down{color:var(--red);font-weight:600;}
+    .prow input{width:92px;flex-shrink:0;text-align:right;font-size:16px;font-weight:700;padding:8px 10px;}
+    .price-bar{position:sticky;bottom:0;display:flex;gap:10px;padding:12px 0 4px;background:linear-gradient(transparent,var(--bg) 30%);}
+    .price-bar .btnp,.price-bar .btns{margin:0;}
     .count-actions .btnp,.count-actions .btns{margin:0;}
 
     /* REPORT */
@@ -242,6 +255,7 @@
   <button class="active" data-tab="dash" onclick="tab('dash')">Home</button>
   <button data-tab="analytics" onclick="tab('analytics')">Analytics</button>
   <button data-tab="stock" onclick="tab('stock')">Stock</button>
+  <button data-tab="prices" onclick="tab('prices')">Prices</button>
   <button data-tab="buy" onclick="tab('buy')">Buy</button>
   <button data-tab="count" onclick="tab('count')">Count</button>
   <button data-tab="free" onclick="tab('free')">Free drinks</button>
@@ -270,6 +284,7 @@
     <div class="stat"><div class="n" id="s-bulk">0</div><div class="l">Crates / cases</div></div>
   </div>
 
+  <div id="d-price-nudge"></div>
   <div id="d-alert"></div>
   <div class="sec">Needs refilling</div>
   <div id="d-low"></div>
@@ -281,6 +296,35 @@
   <div class="filters" id="filts"></div>
   <div id="stock-list"></div>
   <button class="btns" style="margin-top:24px;font-size:11px;color:var(--dim);border-color:var(--border);" onclick="startFresh()">Clear all & start fresh</button>
+</div>
+
+<!-- SELL PRICES -->
+<div id="v-prices" class="view">
+  <div class="info-box">
+    <strong>💰 Sell prices</strong>
+    Type what customers pay for ONE bottle/can of each product. Sales and profit on Home, Report and Analytics use these prices. Nothing is saved until you tap Save.
+  </div>
+  <div class="form-card">
+    <h3>Fill in quickly</h3>
+    <div class="frow">
+      <div><label>Markup on cost (%)</label><input id="pr-markup" type="number" inputmode="decimal" placeholder="e.g. 50" min="0"/></div>
+      <div><label>Round up to nearest</label>
+        <select id="pr-round"><option value="1">R1</option><option value="5" selected>R5</option><option value="10">R10</option><option value="0">Don't round</option></select></div>
+    </div>
+    <div class="frow">
+      <button class="btns" onclick="priceMarkup(true)">Fill empty only</button>
+      <button class="btns" onclick="priceMarkup(false)">Apply to all shown</button>
+    </div>
+    <div class="hint">Works on the products shown below (use the filters to do one category at a time). You can still change any price by hand after.</div>
+  </div>
+  <input class="search" id="pr-srch" type="search" placeholder="Search products…" oninput="renderPrices()"/>
+  <div class="filters" id="pr-filts"></div>
+  <div class="sec" id="pr-summary" style="margin-top:6px;"></div>
+  <div id="price-list"></div>
+  <div class="price-bar">
+    <button class="btns" onclick="discardPrices()">Undo changes</button>
+    <button class="btnp" id="pr-save" onclick="savePrices()">Save prices</button>
+  </div>
 </div>
 
 <!-- BUY -->
@@ -830,7 +874,7 @@ let countInputs = {};
 if(!stock.length){
   // Pre-loaded from your real Ultra Liquors invoice #040782 (18 Jun 2026).
   // bulk = crates/cases delivered (starting estimate — do a Count to set true on-shelf numbers)
-  // cost = real cost per single bottle/can (invoice price ÷ pack size). sell = 0 → set yours with ✏️.
+  // cost = real cost per single bottle/can (invoice price ÷ pack size). sell = 0 → set them all on the Prices tab.
   const seed = (id,name,type,pk,bulkName,packsDelivered,packPrice)=>({
     id,name,type,pk,bulkName,bulk:packsDelivered,loose:0,min:pk,
     cost:Math.round(packPrice/pk*100)/100, sell:0,
@@ -943,6 +987,8 @@ function renderDash(){
   document.getElementById('wb-sold').textContent=sold;
   document.getElementById('wb-since').textContent='Since '+new Date(meta.weekStart).toLocaleDateString('en-ZA',{day:'numeric',month:'short'});
 
+  const unpriced=stock.filter(i=>!(i.sell>0)).length;
+  document.getElementById('d-price-nudge').innerHTML=unpriced?`<div class="info-box" style="cursor:pointer;color:var(--yellow);background:rgba(255,176,32,.08);border-color:rgba(255,176,32,.3);" onclick="tab('prices')"><strong>💰 ${unpriced} product${unpriced>1?'s have':' has'} no sell price</strong>Sales and profit count them as R0. Tap to set prices →</div>`:'';
   document.getElementById('d-alert').innerHTML=low.length?`<div class="alert-box">${low.length} item${low.length>1?'s':''} need refilling</div>`:'';
   document.getElementById('d-low').innerHTML=low.length?low.map(i=>stockCard(i)).join(''):'<div class="empty">All stocked up</div>';
 }
@@ -1563,6 +1609,99 @@ function editPrices(id){
   renderStock(); renderDash();
 }
 
+// ── SELL PRICES (bulk screen) ─────────────────────────────────────────────────
+let priceDraft={}, pfilt='All', pfiltUnset=false;
+function escHTML(t){ return String(t??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function draftSell(item){ return priceDraft[item.id]!==undefined ? priceDraft[item.id] : (item.sell||''); }
+function priceItemsShown(){
+  const q=(document.getElementById('pr-srch')?.value||'').toLowerCase();
+  let items=stock;
+  if(pfilt!=='All') items=items.filter(i=>cfg(i).label===pfilt);
+  if(pfiltUnset) items=items.filter(i=>!(parseFloat(draftSell(i))>0));
+  if(q) items=items.filter(i=>i.name.toLowerCase().includes(q));
+  return items;
+}
+function priceMetaHTML(item){
+  const sell=parseFloat(draftSell(item))||0, cost=item.cost||0;
+  const unit=cfg(item).unit.replace(/s$/,'');
+  if(!sell) return `Cost ${R(cost)} / ${unit} · <span style="color:var(--yellow)">no sell price</span>`;
+  const p=sell-cost, pct=cost?Math.round(p/cost*100):0;
+  return `Cost ${R(cost)} · <span class="${p>=0?'up':'down'}">${p>=0?'+':''}${R(p)} profit${cost?` (${pct}%)`:''}</span>`;
+}
+function renderPrices(){
+  const cats=['All',...new Set(stock.map(i=>cfg(i).label))];
+  document.getElementById('pr-filts').innerHTML=cats.map(c=>`<button class="fbtn${c===pfilt?' active':''}" onclick="setPFilt('${escHTML(c)}')">${escHTML(c)}</button>`).join('')
+    +`<button class="fbtn${pfiltUnset?' active':''}" onclick="togglePUnset()">Not set yet</button>`;
+  const items=priceItemsShown();
+  document.getElementById('price-list').innerHTML=items.length?items.map(item=>{
+    const v=draftSell(item), sell=parseFloat(v)||0;
+    const changed=priceDraft[item.id]!==undefined && sell!==(item.sell||0);
+    return `<div class="prow${sell?'':' unset'}${changed?' changed':''}" id="prow-${item.id}">
+      <div class="prow-info"><div class="prow-name">${escHTML(item.name)}</div><div class="prow-meta" id="pmeta-${item.id}">${priceMetaHTML(item)}</div></div>
+      <input type="number" inputmode="decimal" min="0" step="0.5" placeholder="R0" value="${escHTML(v)}" aria-label="Sell price for ${escHTML(item.name)}"
+        oninput="setDraftPrice(${item.id},this.value)" onfocus="this.select()"/>
+    </div>`;
+  }).join(''):'<div class="empty"><div class="ico">🔍</div>Nothing here</div>';
+  updatePriceSummary();
+}
+function setPFilt(c){ pfilt=c; renderPrices(); }
+function togglePUnset(){ pfiltUnset=!pfiltUnset; renderPrices(); }
+// Update the draft and only this row's text — don't re-render, so the keyboard stays open while typing.
+function setDraftPrice(id,val){
+  const item=stock.find(i=>i.id===id); if(!item) return;
+  priceDraft[id]=val;
+  const sell=parseFloat(val)||0;
+  const row=document.getElementById('prow-'+id);
+  if(row){ row.classList.toggle('unset',!sell); row.classList.toggle('changed',sell!==(item.sell||0)); }
+  const m=document.getElementById('pmeta-'+id); if(m) m.innerHTML=priceMetaHTML(item);
+  updatePriceSummary();
+}
+function pendingPriceChanges(){
+  return stock.filter(i=>priceDraft[i.id]!==undefined && (Math.max(0,parseFloat(priceDraft[i.id])||0))!==(i.sell||0));
+}
+function updatePriceSummary(){
+  const unset=stock.filter(i=>!(parseFloat(draftSell(i))>0)).length;
+  const n=pendingPriceChanges().length;
+  document.getElementById('pr-summary').textContent=`${stock.length-unset} of ${stock.length} products priced`+(unset?` · ${unset} still R0`:' ✓');
+  const b=document.getElementById('pr-save');
+  b.textContent=n?`Save ${n} price${n>1?'s':''}`:'Save prices';
+  b.disabled=!n; b.style.opacity=n?'':'.5';
+}
+function priceMarkup(emptyOnly){
+  const pct=parseFloat(document.getElementById('pr-markup').value);
+  if(!(pct>=0)){ alert('Type a markup % first (e.g. 50 means sell for cost + half).'); return; }
+  const step=parseFloat(document.getElementById('pr-round').value)||0;
+  let n=0, noCost=0;
+  priceItemsShown().forEach(item=>{
+    if(emptyOnly && parseFloat(draftSell(item))>0) return;
+    if(!item.cost){ noCost++; return; }
+    let p=item.cost*(1+pct/100);
+    p=step?Math.ceil(p/step-1e-9)*step:Math.round(p*100)/100;
+    priceDraft[item.id]=String(p); n++;
+  });
+  renderPrices();
+  if(noCost) alert(`${noCost} product${noCost>1?'s have':' has'} no cost price, so ${noCost>1?'they were':'it was'} skipped. Type ${noCost>1?'those':'that'} by hand.`);
+  else if(!n) alert(emptyOnly?'Every product shown already has a sell price.':'No products shown.');
+}
+function savePrices(){
+  const changes=pendingPriceChanges();
+  if(!changes.length) return;
+  changes.forEach(item=>{
+    const old=item.sell||0;
+    item.sell=Math.round(Math.max(0,parseFloat(priceDraft[item.id])||0)*100)/100;
+    addLog(item.name,`Sell price ${R(old)} → ${R(item.sell)}`);
+  });
+  priceDraft={};
+  save(); renderPrices(); renderDash();
+  const b=document.getElementById('pr-save'); b.textContent=`✓ Saved ${changes.length}`;
+  setTimeout(updatePriceSummary,1500);
+}
+function discardPrices(){
+  if(!Object.keys(priceDraft).length) return;
+  if(!confirm('Undo all prices you typed since the last save?')) return;
+  priceDraft={}; renderPrices();
+}
+
 // ── REPORT ────────────────────────────────────────────────────────────────────
 function renderReport(){
   const rev=stock.reduce((s,i)=>s+revenueThisWeek(i),0);
@@ -1707,11 +1846,14 @@ function renderAnalytics(){
 
 // ── TABS ──────────────────────────────────────────────────────────────────────
 function tab(id){
+  if(id!=='prices' && document.getElementById('v-prices').classList.contains('active') && pendingPriceChanges().length
+     && confirm(`You have ${pendingPriceChanges().length} unsaved price${pendingPriceChanges().length>1?'s':''}. Save them now?`)) savePrices();
   document.querySelectorAll('.view').forEach(v=>v.classList.remove('active'));
   document.getElementById('v-'+id).classList.add('active');
   document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.tab===id));
   if(id==='analytics') renderAnalytics();
   if(id==='stock') renderStock();
+  if(id==='prices') renderPrices();
   if(id==='buy') populateBuySelect();
   if(id==='count') renderCount();
   if(id==='free') renderFree();
