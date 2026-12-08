@@ -1204,34 +1204,48 @@ function renderCount(){
     const c=cfg(item), sysBulk=item.bulk||0, sysLoose=item.loose||0, sysTotal=totalUnits(item);
     const inp=countInputs[item.id]||{bulk:'',loose:''};
     if(item.type==='spirit'){
-      const cnt=inp.bulk!==''?parseInt(inp.bulk):null;
-      const v=cnt!==null?cnt-sysBulk:null;
-      const vc=v===null?'vn':v<0?'vr':v>0?'vy':'vg';
-      const vt=v===null?'not counted':v===0?'✓ matches':v>0?`+${v} extra`:`${v} missing`;
       return `<div class="ccard"><div class="ccard-head"><div class="ccard-name">${item.name}</div><span class="tag ${c.tag}">${c.label}</span></div>
         <div class="sys-line">System has: <span>${sysBulk} sealed</span> + open (${LVL_ICON[item.openLevel||'none']})</div>
         <div class="count-fields"><div class="count-field-row"><label>Sealed bottles counted:</label>
-          <input class="cfield${inp.bulk!==''?' changed':''}" type="number" min="0" placeholder="0" value="${inp.bulk}" oninput="setCountVal(${item.id},'bulk',this.value)"/></div></div>
-        <div class="variance-row"><span style="color:var(--dim);font-size:11px;">Variance</span><span class="vbadge ${vc}">${vt}</span></div></div>`;
+          <input class="cfield${inp.bulk!==''?' changed':''}" type="number" min="0" placeholder="0" value="${inp.bulk}" oninput="setCountVal(${item.id},'bulk',this)"/></div></div>
+        <div class="variance-row" id="cv-${item.id}">${countVarianceHTML(item,inp)}</div></div>`;
     }
-    const cb=inp.bulk!==''?parseInt(inp.bulk):null, cl=inp.loose!==''?parseInt(inp.loose):null;
-    const has=cb!==null||cl!==null, ct=(cb||0)*packSize(item)+(cl||0), v=has?ct-sysTotal:null;
-    const vc=v===null?'vn':v<0?'vr':v>0?'vy':'vg';
-    const vt=v===null?'not counted':v===0?'✓ matches':v>0?`+${v} extra`:`${v} missing`;
     return `<div class="ccard"><div class="ccard-head"><div class="ccard-name">${item.name}</div><span class="tag ${c.tag}">${c.label}</span></div>
       <div class="sys-line">System: <span>${sysBulk} ${bulkLabel(item).toLowerCase()}s + ${sysLoose} loose</span> = <span>${sysTotal} ${c.unit}</span></div>
       <div class="count-fields">
         <div class="count-field-row"><label>Full ${bulkLabel(item).toLowerCase()}s left:</label>
-          <input class="cfield${inp.bulk!==''?' changed':''}" type="number" min="0" placeholder="0" value="${inp.bulk}" oninput="setCountVal(${item.id},'bulk',this.value)"/></div>
+          <input class="cfield${inp.bulk!==''?' changed':''}" type="number" min="0" placeholder="0" value="${inp.bulk}" oninput="setCountVal(${item.id},'bulk',this)"/></div>
         <div class="count-field-row"><label>Loose ${c.unit} left:</label>
-          <input class="cfield${inp.loose!==''?' changed':''}" type="number" min="0" placeholder="0" value="${inp.loose}" oninput="setCountVal(${item.id},'loose',this.value)"/></div></div>
-      <div class="variance-row"><span style="color:var(--dim);font-size:11px;">Variance ${has?'('+ct+' counted)':''}</span><span class="vbadge ${vc}">${vt}</span></div></div>`;
+          <input class="cfield${inp.loose!==''?' changed':''}" type="number" min="0" placeholder="0" value="${inp.loose}" oninput="setCountVal(${item.id},'loose',this)"/></div></div>
+      <div class="variance-row" id="cv-${item.id}">${countVarianceHTML(item,inp)}</div></div>`;
   }).join('');
   document.getElementById('count-actions').style.display=Object.keys(countInputs).length?'flex':'none';
   renderCountHist();
 }
 function setCFilt(c){ cfilt=c; renderCount(); }
-function setCountVal(id,field,val){ if(!countInputs[id])countInputs[id]={bulk:'',loose:''}; countInputs[id][field]=val; renderCount(); }
+// Variance badge for one count card (shared by renderCount and setCountVal)
+function countVarianceHTML(item,inp){
+  let v=null, extra='';
+  if(item.type==='spirit'){
+    if(inp.bulk!=='') v=parseInt(inp.bulk)-(item.bulk||0);
+  } else {
+    const cb=inp.bulk!==''?parseInt(inp.bulk):null, cl=inp.loose!==''?parseInt(inp.loose):null;
+    if(cb!==null||cl!==null){ const ct=(cb||0)*packSize(item)+(cl||0); v=ct-totalUnits(item); extra=' ('+ct+' counted)'; }
+  }
+  if(v!==null&&isNaN(v)) v=null;
+  const vc=v===null?'vn':v<0?'vr':v>0?'vy':'vg';
+  const vt=v===null?'not counted':v===0?'✓ matches':v>0?`+${v} extra`:`${v} missing`;
+  return `<span style="color:var(--dim);font-size:11px;">Variance${extra}</span><span class="vbadge ${vc}">${vt}</span>`;
+}
+// Update only the edited card, so the input keeps focus while typing
+function setCountVal(id,field,el){
+  if(!countInputs[id])countInputs[id]={bulk:'',loose:''};
+  countInputs[id][field]=el.value;
+  el.classList.toggle('changed',el.value!=='');
+  const item=stock.find(i=>i.id===id), row=document.getElementById('cv-'+id);
+  if(item&&row) row.innerHTML=countVarianceHTML(item,countInputs[id]);
+  document.getElementById('count-actions').style.display=Object.keys(countInputs).length?'flex':'none';
+}
 function clearCount(){ countInputs={}; renderCount(); }
 function saveCount(){
   const entries=Object.entries(countInputs).filter(([,v])=>v.bulk!==''||v.loose!=='');
